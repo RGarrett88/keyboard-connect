@@ -1,0 +1,229 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>XIAO Keyboard Adapter</title>
+  <style>
+    :root { font: 16px/1.5 system-ui, sans-serif; color-scheme: light; color: #17212b; background: #f3f5f7; }
+    body { max-width: 760px; margin: 0 auto; padding: 32px 18px; }
+    h1 { margin: 0 0 4px; font-size: 1.9rem; }
+    p { margin: 8px 0 18px; color: #52606d; }
+    .card { background: white; border: 1px solid #dce2e7; border-radius: 14px; padding: 22px; margin: 16px 0; box-shadow: 0 3px 15px #17212b0b; }
+    .row { display: flex; align-items: center; justify-content: space-between; gap: 14px; flex-wrap: wrap; }
+    .actions { display: flex; gap: 8px; flex-wrap: wrap; }
+    button { border: 1px solid #afbec9; background: white; color: #17212b; border-radius: 8px; padding: 9px 14px; font: inherit; cursor: pointer; }
+    button:hover:enabled { background: #eef4f8; }
+    button.primary { background: #1267ad; border-color: #1267ad; color: white; }
+    button.primary:hover:enabled { background: #0c5591; }
+    button:disabled { cursor: default; opacity: .5; }
+    #status { font-weight: 650; }
+    #devices { display: grid; gap: 8px; margin-top: 16px; }
+    .device { width: 100%; text-align: left; display: flex; justify-content: space-between; gap: 12px; }
+    .device.selected { border-color: #1267ad; background: #e9f4fd; }
+    .device small { color: #637381; }
+    #pairing { border-color: #e7b84b; background: #fff8e6; }
+    #passkey { font-size: 2rem; font-weight: 700; letter-spacing: .2em; font-variant-numeric: tabular-nums; }
+    #log { background: #101923; color: #dce7ef; padding: 12px; border-radius: 8px; min-height: 80px; max-height: 180px; overflow: auto; white-space: pre-wrap; font: 12px/1.5 ui-monospace, monospace; }
+    .hint { font-size: .9rem; }
+    [hidden] { display: none !important; }
+  </style>
+</head>
+<body>
+  <h1>XIAO Keyboard Adapter</h1>
+  <p>Pair a Bluetooth Low Energy keyboard with the XIAO. Your computer receives its keys as a regular USB keyboard.</p>
+
+  <section class="card">
+    <div class="row">
+      <div><strong>Adapter</strong><br><span id="status">Not connected to this page</span></div>
+      <div class="actions">
+        <button id="open" class="primary">Open adapter port</button>
+        <button id="close" disabled>Close port</button>
+      </div>
+    </div>
+    <p class="hint">Use Chrome or Edge. Select the XIAO serial port when prompted. Once the keyboard is ready, the adapter remembers it and reconnects after power-up. You can move the adapter to another USB host without opening this page.</p>
+  </section>
+
+  <section class="card">
+    <div class="row">
+      <strong>Nearby BLE devices</strong>
+      <div class="actions">
+        <button id="scan" disabled>Scan</button>
+        <button id="connect" class="primary" disabled>Connect selected</button>
+      </div>
+    </div>
+    <div id="devices"><span class="hint">Open the adapter port, put your keyboard in pairing mode, then scan.</span></div>
+  </section>
+
+  <section id="pairing" class="card" hidden>
+    <strong>Pairing code</strong>
+    <div id="passkey"></div>
+    <p id="pair-instruction"></p>
+    <div id="confirm-actions" class="actions" hidden>
+      <button id="yes" class="primary">Codes match</button>
+      <button id="no">Reject</button>
+    </div>
+  </section>
+
+  <section class="card">
+    <div class="actions">
+      <button id="disconnect" disabled>Disconnect keyboard</button>
+      <button id="reconnect" disabled>Reconnect saved keyboard</button>
+      <button id="clear" disabled>Clear saved pairings</button>
+    </div>
+    <p class="hint">Disconnect pauses automatic reconnection until the next power-up. Clear saved pairings also forgets the remembered keyboard. Keep your keyboard on the Bluetooth profile paired with this adapter.</p>
+    <details><summary>Adapter messages</summary><pre id="log"></pre></details>
+  </section>
+
+  <script>
+    const $ = id => document.getElementById(id);
+    let port, reader, writer, selected = null, buffer = "", lastError = "";
+    const devices = new Map();
+
+    function log(line) {
+      const box = $("log");
+      box.textContent += line + "\n";
+      if (box.textContent.length > 8000) box.textContent = box.textContent.slice(-6000);
+      box.scrollTop = box.scrollHeight;
+    }
+
+    function setReady(ready) {
+      $("scan").disabled = !ready;
+      $("disconnect").disabled = !ready;
+      $("reconnect").disabled = !ready;
+      $("clear").disabled = !ready;
+      $("connect").disabled = !ready || selected === null;
+      $("open").disabled = ready;
+      $("close").disabled = !ready;
+    }
+
+    function renderDevices() {
+      const list = $("devices");
+      list.replaceChildren();
+      if (!devices.size) {
+        const empty = document.createElement("span");
+        empty.className = "hint";
+        empty.textContent = "No devices found yet. Put the keyboard in pairing mode and scan.";
+        list.append(empty);
+        return;
+      }
+      for (const [index, device] of devices) {
+        const button = document.createElement("button");
+        button.className = "device" + (selected === index ? " selected" : "");
+        const name = document.createElement("span");
+        name.textContent = device.name;
+        const detail = document.createElement("small");
+        detail.textContent = `${device.address} · ${device.rssi} dBm`;
+        button.append(name, detail);
+        button.onclick = () => {
+          selected = index;
+          $("connect").disabled = !writer;
+          renderDevices();
+        };
+        list.append(button);
+      }
+    }
+
+    function handleLine(line) {
+      if (!line) return;
+      log(line);
+      const parts = line.split("\t");
+      if (parts[0] === "DEVICE" && parts.length >= 5) {
+        const index = Number(parts[1]);
+        if (Number.isInteger(index)) {
+          devices.set(index, {address: parts[2], rssi: parts[3], name: parts.slice(4).join(" ")});
+          renderDevices();
+        }
+      } else if (parts[0] === "STATUS") {
+        const message = parts.slice(1).join(" ");
+        $("status").textContent = message === "Disconnected" && lastError
+          ? "Disconnected: " + lastError : message;
+        if (/ready|Disconnected|Keyboard ready|Paired/.test(parts[1] || "")) $("pairing").hidden = true;
+      } else if (parts[0] === "ERROR") {
+        lastError = parts.slice(1).join(" ");
+        $("status").textContent = "Error: " + lastError;
+        $("pairing").hidden = true;
+      } else if (parts[0] === "PASSKEY") {
+        $("pairing").hidden = false;
+        $("passkey").textContent = parts[1];
+        const confirm = parts[2] === "confirm";
+        $("confirm-actions").hidden = !confirm;
+        $("pair-instruction").textContent = confirm
+          ? "Compare this code with the one shown by the keyboard, then approve within 30 seconds."
+          : "Type this code on the Bluetooth keyboard and press Enter.";
+      }
+    }
+
+    async function readLoop() {
+      const decoder = new TextDecoder();
+      try {
+        while (true) {
+          const {value, done} = await reader.read();
+          if (done) break;
+          buffer += decoder.decode(value, {stream: true});
+          let newline;
+          while ((newline = buffer.indexOf("\n")) >= 0) {
+            handleLine(buffer.slice(0, newline).replace(/\r$/, ""));
+            buffer = buffer.slice(newline + 1);
+          }
+        }
+      } catch (error) {
+        log("Serial read ended: " + error.message);
+      } finally {
+        setReady(false);
+        $("status").textContent = "Adapter port closed";
+        try { reader.releaseLock(); } catch (_) {}
+        try { writer.releaseLock(); } catch (_) {}
+        try { await port.close(); } catch (_) {}
+        port = reader = writer = null;
+      }
+    }
+
+    async function send(command) {
+      if (!writer) return;
+      try { await writer.write(new TextEncoder().encode(command + "\n")); }
+      catch (error) { log("Serial write failed: " + error.message); }
+    }
+
+    $("open").onclick = async () => {
+      if (!("serial" in navigator)) {
+        $("status").textContent = "Web Serial requires a recent Chrome or Edge browser.";
+        return;
+      }
+      try {
+        port = await navigator.serial.requestPort();
+        await port.open({baudRate: 115200});
+        reader = port.readable.getReader();
+        writer = port.writable.getWriter();
+        buffer = "";
+        setReady(true);
+        $("status").textContent = "Adapter port open";
+        readLoop();
+        await send("STATUS");
+      } catch (error) {
+        $("status").textContent = "Could not open port: " + error.message;
+        log(error.message);
+      }
+    };
+    $("scan").onclick = async () => {
+      lastError = "";
+      devices.clear(); selected = null;
+      $("connect").disabled = true;
+      renderDevices();
+      await send("SCAN");
+    };
+    $("connect").onclick = () => {
+      lastError = "";
+      if (selected !== null) send("CONNECT " + selected);
+    };
+    $("close").onclick = async () => {
+      if (reader) await reader.cancel();
+    };
+    $("disconnect").onclick = () => send("DISCONNECT");
+    $("reconnect").onclick = () => { lastError = ""; send("RECONNECT"); };
+    $("clear").onclick = () => send("CLEAR_BONDS");
+    $("yes").onclick = () => { send("CONFIRM YES"); $("pairing").hidden = true; };
+    $("no").onclick = () => { send("CONFIRM NO"); $("pairing").hidden = true; };
+  </script>
+</body>
+</html>
