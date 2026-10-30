@@ -1,108 +1,109 @@
-# XIAO nRF52840 BLE keyboard adapter
+﻿# Bluetooth keyboard to USB adapter
 
-This project makes a Seeed Studio XIAO nRF52840 pair with **one Bluetooth Low Energy (BLE) keyboard** and present it to the computer as a standard USB keyboard. The host computer's Bluetooth stack does not pair with or manage the keyboard. A small browser interface scans, selects, pairs, disconnects, and clears bonds through the XIAO's USB serial port.
+Use a **Raspberry Pi Pico 2 W** to connect one **Bluetooth Classic or Bluetooth Low Energy (BLE) keyboard** and send its keys to a computer or converter as a standard USB boot keyboard. The Pico handles Bluetooth pairing itself; the USB host does not need Bluetooth support. Its built-in radio and USB port are all you need; no external Bluetooth module or GPIO wiring is required.
 
-## What it supports
+The original Seeed Studio XIAO nRF52840 firmware is still in `firmware/keyboard_adapter`. Its build instructions, verified TMK image, and hardware history are in [README-XIAO.md](README-XIAO.md). XIAO remains BLE only. The Pico firmware is a separate Pico SDK application, not an Arduino board selection for the old sketch.
 
-- BLE keyboards implementing HID over GATT with boot keyboard input or a supported standard HID report map.
-- One keyboard connected at a time.
-- Standard key and modifier reports over USB, including key releases.
-- Passkey entry and numeric comparison through the browser interface.
-- Bond storage on the XIAO via the Bluefruit stack.
-- Automatic reconnection to the last successfully connected keyboard after power-up, link loss, or moving the adapter to another USB host.
+## Flash the Pico 2 W
 
-The nRF52840 radio supports BLE, so a Bluetooth Classic only keyboard cannot connect. The firmware accepts Boot Keyboard Input without requiring Boot Keyboard Output, and also decodes ordinary HID keyboard arrays and bitmap inputs, including reports with IDs. It sends up to six simultaneous ordinary keys plus modifiers over USB; larger combinations produce USB rollover. Media controls and Caps Lock LED feedback are not forwarded. Unusual HID descriptor formats may still require additional support.
+Two Pico images are provided in this workspace:
 
-## Build and flash
+| Image | Purpose |
+| --- | --- |
+| [pico2w-1.1-config.uf2](build/pico2w-1.1-config.uf2) | USB serial configuration page plus boot keyboard; flash this first |
+| [pico2w-1.1-keyboard-only.uf2](build/pico2w-1.1-keyboard-only.uf2) | One boot keyboard on USB interface 0, without serial, for TMK and other simple USB hosts |
 
-1. Install [Arduino IDE](https://www.arduino.cc/en/software) and add Seeed's [boards manager URL](https://files.seeedstudio.com/arduino/package_seeeduino_boards_index.json).
-2. Install **Seeed nRF52 Boards** and select the exact board variant, **Seeed XIAO nRF52840** or **Seeed XIAO nRF52840 Sense**. Use the non-mbed package because the sketch uses Bluefruit and Adafruit TinyUSB. Seeed's [board setup guide](https://wiki.seeedstudio.com/XIAO_BLE/) covers board and port selection. The board used for this project identifies as the **Sense** variant. Its COM number can change between application and bootloader modes.
-3. Open [firmware/keyboard_adapter/keyboard_adapter.ino](firmware/keyboard_adapter/keyboard_adapter.ino) in Arduino IDE, then compile and upload it. The firmware uses libraries bundled with the Seeed nRF52 board package.
-4. If USB serial upload is unavailable, double press the XIAO reset button to enter its UF2 bootloader, then copy the compiled `.uf2` file to the root of the XIAO USB drive. The board restarts automatically. [Zephyr's XIAO board guide](https://docs.zephyrproject.org/latest/boards/seeed/xiao_ble/doc/index.html) documents the bootloader behavior.
+1. Hold **BOOTSEL** while connecting the Pico to USB with a data cable.
+2. Release BOOTSEL when the **RP2350** drive appears.
+3. Copy the **Pico configuration UF2** to that drive. It restarts automatically.
+4. Open [interface/index.html](interface/index.html) in Chrome or Edge. Click **Open adapter port** and select **Pico 2 W Keyboard Adapter** (the operating system may show a generic USB serial name).
+5. Put your keyboard into Bluetooth pairing mode, click **Scan**, choose the **BLE** or **Classic** entry, then click **Connect selected**. Scanning lasts about 22 seconds, including Classic device-name lookup. A dual-mode keyboard may appear twice.
+6. If a code appears, type all six digits on the Bluetooth keyboard, including leading zeroes, and press Enter. Approve numeric comparison in the page if requested.
+7. Wait for **Keyboard ready** and `Keyboard saved; automatic reconnect enabled` in Adapter messages. You can then close the page and move the Pico to another USB host.
 
-## Connect a keyboard
+Pair the keyboard with the Pico even if you previously paired it with the XIAO. Pairing keys belong to each adapter. Keep the keyboard on the Bluetooth profile paired with the Pico, and wake it with a key press when reconnecting.
 
-1. Plug the XIAO into the computer with a data capable USB cable.
-2. Open [interface/index.html](interface/index.html) in a current Chrome or Edge browser. If the browser disallows Web Serial from a local file, serve this folder from `localhost` with any static file server and open the same page there.
-3. Click **Open adapter port** and choose the XIAO serial port. Close Arduino Serial Monitor first, if it is open.
-4. Put the BLE keyboard into pairing mode, click **Scan**, select its entry, then click **Connect selected**.
-5. If a six digit code appears, type it on the Bluetooth keyboard and press Enter. If the page asks whether two codes match, confirm there. Once **Keyboard ready** appears, key presses should arrive as normal USB keyboard input.
+For a TMK converter, first pair and save using the configuration image, then enter BOOTSEL again and flash the **Pico keyboard-only UF2**. The saved keyboard and both types of pairing keys remain in flash across these two builds. To reconfigure, flash the configuration image again. A full flash erase removes pairings.
 
-Firmware 0.3 saves the last keyboard that reaches **Keyboard ready**. After installing this update, connect your keyboard through the page once and wait for `Keyboard saved; automatic reconnect enabled`. You can then close the page, unplug the XIAO, and connect it to another USB host. It scans for that keyboard and restores the encrypted connection automatically. Wake the keyboard with a key press if necessary, and keep it on the same Bluetooth profile paired with the XIAO.
+Both Pico builds default to an eight-byte USB control endpoint and eight-byte keyboard input reports without report IDs. The keyboard-only build omits serial entirely, so it cannot use the page. **The Pico port is compiled and software-tested, but pairing, reconnection, and TMK enumeration still require testing on the Pico hardware.** The working XIAO TMK image is for a different processor and must not be flashed to the Pico.
 
-The chosen identity is stored in the XIAO's internal flash, alongside the existing Bluefruit pairing keys. Its identity resolving key allows matching changing private Bluetooth addresses. Connecting a different keyboard successfully replaces the remembered choice. **Disconnect** and **Scan** pause automatic reconnection for the current power session; **Reconnect saved keyboard** resumes it. **Clear saved pairings** removes both the selected identity and the pairing keys.
+## Supported keyboards
 
-Before uploading a firmware update, click **Close port** in the page (or close the browser tab) so Arduino can use the serial port. Reload the page after updating the interface files. Reopen the sketch if Arduino IDE prompts about external changes; all `.h` and `.cpp` files in its folder are part of the firmware.
+- Bluetooth Classic HID keyboards, including Secure Simple Pairing and legacy PIN pairing.
+- BLE HID over GATT keyboards with supported keyboard report maps; discovery falls back to boot input if necessary.
+- Standard keys and modifiers, including report IDs, keyboard bitmaps, split reports, releases, and six-key USB rollover.
+- One connected keyboard at a time, with flash bond storage and automatic reconnection after power-up or link loss. BLE private addresses are resolved using stored identity keys.
 
-## USB serial protocol
+Media keys, mice, gamepads, proprietary wireless receivers, and keyboard LED feedback are not forwarded. This is a Bluetooth keyboard host, not a general Bluetooth USB dongle. Unusual HID descriptors may need additional support. Nearby devices can appear in the scan even when they are not keyboards. Classic devices that do not return a name can be selected by address.
 
-Commands are ASCII lines at 115200 baud:
+**Disconnect keyboard** cancels an in-progress connection and pauses reconnection until reboot or **Reconnect saved keyboard**. Disconnect before scanning for a replacement keyboard. **Clear saved pairings** stops reconnection and disconnects/cancels first, then removes BLE bonds, Classic link keys, and the remembered keyboard; it works while connecting too. If a keyboard still holds its old bond, remove that pairing on the keyboard or use a fresh Bluetooth profile before pairing again.
+
+Firmware **1.1** fixes Classic attempts getting stuck during service discovery. Classic reconnection first allows eight seconds for the keyboard to initiate its own connection (wake it with a key press), then tries an outgoing connection. Disconnect sends the Classic create-connection cancellation as well as HID/ACL disconnect requests. If the stack does not complete cancellation within two seconds, the adapter restarts with automatic reconnection paused. An explicit Clear request is completed before this recovery restart. Reopen the serial port afterward; use **Reconnect saved keyboard** to resume, or **Scan** to pair again. A normal unplug/replug resumes reconnection when a saved pairing remains.
+
+The Pico has one green LED: solid means USB is configured and the keyboard is ready; a slow blink means USB is configured but the keyboard is not ready; a fast blink means USB is not configured. The XIAO RGB indicators described in the legacy guide do not apply to the Pico.
+
+## Build from source
+
+Use [Raspberry Pi's Pico SDK tools](https://www.raspberrypi.com/documentation/microcontrollers/c_sdk.html) or the official Pico VS Code extension. You need **Pico SDK 2.2.0 or newer**, CMake, Ninja, Python 3, an Arm GNU toolchain supporting Cortex-M33, and the SDK's picotool and pioasm tools (prebuilt tools or a host C++ compiler to build them). This port was built with SDK **2.2.0** and Arm GCC **14.2.1**.
+
+In a terminal with those tools on PATH, run from this repository. For PowerShell:
+
+```powershell
+git clone --branch 2.2.0 --depth 1 https://github.com/raspberrypi/pico-sdk.git build/pico-sdk
+git -C build/pico-sdk submodule update --init --depth 1 lib/btstack lib/cyw43-driver lib/tinyusb lib/mbedtls lib/lwip
+$env:PICO_SDK_PATH = (Resolve-Path build/pico-sdk).Path
+cmake -S firmware/pico_keyboard_adapter -B build/pico2w-config -G Ninja -DPICO_BOARD=pico2_w -DCMAKE_BUILD_TYPE=Release
+cmake --build build/pico2w-config
+```
+
+If you already have the SDK installed, set `PICO_SDK_PATH` to that checkout instead. You may need `PICO_TOOLCHAIN_PATH` pointing to the Arm toolchain directory and `picotool_DIR` / `pioasm_DIR` pointing to the directories containing their CMake package files. Initialize SDK submodules even though this application does not use Wi-Fi: SDK 2.2.0 exposes its polling radio target only when lwIP is present.
+
+The result is `build/pico2w-config/pico_keyboard_adapter.uf2`. For the keyboard-only variant:
+
+```powershell
+cmake -S firmware/pico_keyboard_adapter -B build/pico2w-keyboard-only -G Ninja -DPICO_BOARD=pico2_w -DCMAKE_BUILD_TYPE=Release -DKEYBOARD_ADAPTER_KEYBOARD_ONLY=ON
+cmake --build build/pico2w-keyboard-only
+```
+
+`KEYBOARD_ADAPTER_LEGACY_CONTROL=ON` is the default. Set it to `OFF` for a normal 64-byte control endpoint if needed, using a separate build directory. USB stack C and C++ sources share the same configuration.
+
+The firmware uses the Pico SDK's polling architecture on core 0, so Bluetooth callbacks, USB work, and flash persistence run on the same core. If changing to background callbacks or adding a second core, introduce synchronization around shared state and flash access. Bond and identity storage use the SDK's BTstack flash banks near the end of flash, with its RP2350 erratum reservation intact.
+
+## Configuration protocol
+
+The browser talks through USB CDC at 115200 baud. Commands are ASCII lines:
 
 | Command | Effect |
 | --- | --- |
-| `SCAN` | Clear the visible list and scan for BLE devices |
-| `CONNECT n` | Connect to device index `n` from the current scan |
-| `DISCONNECT` | Disconnect and stop reconnecting |
-| `RECONNECT` | Resume scanning for the remembered keyboard |
-| `CLEAR_BONDS` | Erase saved BLE pairings and remembered keyboard while disconnected |
+| `SCAN` | Scan for BLE and Classic devices; requires a disconnected keyboard |
+| `CONNECT n` | Pair/connect to device index `n` from the current scan |
+| `DISCONNECT` | Cancel/disconnect and pause reconnection |
+| `RECONNECT` | Reconnect the saved keyboard |
+| `CLEAR_BONDS` | Stop connecting, disconnect, then erase both transports' bonds and the saved identity |
 | `CONFIRM YES` / `CONFIRM NO` | Answer numeric comparison within 30 seconds |
-| `STATUS` | Return connection status |
+| `STATUS` | Report firmware capabilities and connection status |
 
-Responses are tab separated lines beginning with `DEVICE`, `STATUS`, `PASSKEY`, `INFO`, or `ERROR`. `INFO` includes HID discovery details and Bluetooth disconnect reason codes. The device list includes all nearby connectable BLE devices because keyboards do not always advertise the HID service. Selecting a device that is not a supported keyboard produces an error after connecting, then stops reconnecting automatically.
+Responses start with `DEVICE`, `STATUS`, `PASSKEY`, `INFO`, or `ERROR` and use tab-separated fields. Pico device records are `DEVICE<TAB>index<TAB>address<TAB>rssi<TAB>name<TAB>transport`, with transport `BLE` or `Classic`. The page also accepts the XIAO's original five-field records, treating them as BLE. Close the browser port before another program tries to open it. If Web Serial is unavailable for a local file, serve the interface from localhost.
 
-## TMK USB-USB converter and simple USB hosts
+## Verification
 
-The [TMK USB-USB converter](https://github.com/tmk/tmk_keyboard/blob/master/converter/usb_usb/README.md#limitation) supports boot-protocol keyboards. Firmware 0.5 has two USB builds:
+Host tests cover the existing parser, XIAO persistence, USB control state and enumeration trace, plus Pico HOGP/HIDP framing, Classic saved-address records, report-ID merging, releases, reconnect reset, and malformed packets:
 
-| Build | USB interfaces | Use |
-| --- | --- | --- |
-| `keyboard_adapter-0.5-config.uf2` | USB serial and boot keyboard | Pairing and configuration through the HTML page; default Arduino IDE build |
-| `keyboard_adapter-0.5-keyboard-only.uf2` | One boot keyboard on interface 0 | TMK converter or other simple USB keyboard hosts |
+```powershell
+cmake -S tests -B build/host-tests -G Ninja
+cmake --build build/host-tests
+ctest --test-dir build/host-tests --output-on-failure
+```
 
-Connect and save a keyboard using the configuration build first. Then flash the keyboard-only UF2 using the XIAO bootloader drive. Pairing keys and the remembered keyboard remain in internal flash, so the adapter can reconnect without the page.
+Run those commands with a host C++ compiler on PATH, not the Arm cross-compiler. Hardware checks still needed: pair a BLE keyboard and a Classic keyboard separately; type keys and modifiers; disconnect while holding a key; unplug/replug for reconnect; swap between the two UF2 builds; test the keyboard-only image through TMK.
 
-The keyboard-only build has no serial port and cannot connect to the HTML page. To change the saved keyboard, double press reset and flash the configuration UF2, configure it through the page, then reinstall the keyboard-only UF2. The UF2 bootloader remains available in either build.
+To include the connection-control regression suite, configure the host tests with `-DBTSTACK_PATH=<PICO_SDK_PATH>/lib/btstack`. This compiles the actual Pico connection command/event/task code with simulated radio and flash calls, covering pending Classic SDP cancellation, Clear during connection, missing completion events, late successful connections, recovery-reboot pause, and cancellation-safe boot fallback. It does not emulate the physical radio or prove reconnection with a particular keyboard.
 
-**Use `keyboard_adapter-0.6-tmk-ep0-8.uf2` with the TMK converter. This build is verified working on the user's hardware.** It uses an eight-byte **control endpoint (EP0)** as well as the eight-byte keyboard input endpoint. Firmware 0.5's 64-byte control endpoint failed to enumerate through that converter. The compiled USB control buffer and device descriptor were checked to confirm eight bytes in both places in 0.6. Saved pairing keys and the remembered keyboard are preserved when flashing this image.
+Check the descriptors embedded in the generated images with:
 
-Building the verified TMK variant requires `compiler.c.extra_flags=-DCFG_TUD_ENDPOINT0_SIZE=8` and `compiler.cpp.extra_flags=-DKEYBOARD_ADAPTER_KEYBOARD_ONLY=1 -DKEYBOARD_ADAPTER_LEGACY_CONTROL=1 -DCFG_TUD_ENDPOINT0_SIZE=8`. Both C and C++ USB sources must be rebuilt with the same control packet size. Use the existing 0.5 configuration image to return to the browser interface, then reinstall the 0.6 TMK image after changing settings.
+```powershell
+python tests/verify_pico_usb.py build/pico2w-config/pico_keyboard_adapter.uf2
+python tests/verify_pico_usb.py build/pico2w-keyboard-only/pico_keyboard_adapter.uf2 --keyboard-only
+```
 
-To compile the keyboard-only variant yourself, define `KEYBOARD_ADAPTER_KEYBOARD_ONLY=1` in `compiler.cpp.extra_flags`, or change its default to `1` near the top of the sketch before using Arduino IDE. Both builds send eight-byte reports without report IDs, use an eight-byte interrupt endpoint, handle keyboard `GET_REPORT` and LED output requests, and honor HID idle intervals. USB is detached while its descriptors are prepared to avoid partial enumeration during startup.
-
-### USB connection indicators
-
-Firmware 0.5 disables Bluefruit's connection LED and uses the XIAO's RGB LED for these states:
-
-| Color | Meaning |
-| --- | --- |
-| Red | The USB host has not configured the adapter |
-| Yellow | USB is configured; the Bluetooth keyboard is not ready yet |
-| Green | USB is configured and the Bluetooth keyboard is ready |
-| Blue flashes | USB input report transfers actually completed at the downstream host |
-| Purple | The USB host suspended the adapter |
-
-The separate battery charge LED is not used for these indicators. On a suspended USB connection, a pending key press requests remote wakeup if the host enabled it. USB descriptors are now prepared after SoftDevice initialization because the Nordic power transition can re-enable the USB pull-up; the host is then given one stable final attachment.
-
-Firmware 0.6 replaces solid red with a repeated pulse group and a longer pause. Count the pulses to report the furthest enumeration stage reached during that power session:
-
-| Red pulses | Furthest stage reached |
-| --- | --- |
-| 1 | No completed standard descriptor request recorded |
-| 2 | Device descriptor handled |
-| 3 | USB address assigned |
-| 4 | Configuration descriptor handled |
-| 5 | USB was configured, then became unconfigured again |
-
-The trace survives bus resets in RAM but resets when power is removed. Nordic handles USB addresses in hardware, so address assignment is also sampled from its USB address register.
-
-## Development status
-
-Firmware 0.2 was verified typing on the user's Keychron B11 Pro; firmware 0.3 was verified reconnecting after unplug/replug on a computer. The 0.4 and 0.5 keyboard-only builds worked directly on a computer but failed to enumerate through the user's TMK USB-USB converter. **Firmware 0.6 with the eight-byte control endpoint is verified working through TMK.** It retains automatic Bluetooth reconnection and records enumeration progress in red pulse groups. Builds use Seeed nRF52 Boards 1.1.13 and bundled TinyUSB 1.7.0.
-
-Parser tests are in [tests/hid_keyboard_parser_test.cpp](tests/hid_keyboard_parser_test.cpp). They build with a host C++11 compiler together with `firmware/keyboard_adapter/HidKeyboardParser.cpp` and cover keyboard arrays, bitmap keys, modifiers, report IDs, releases, malformed data, and USB rollover.
-
-Persistence tests in [tests/remembered_keyboard_test.cpp](tests/remembered_keyboard_test.cpp) compile the actual `RememberedKeyboard.cpp` with `tests/fakes` on the include path. They simulate power cycles, changing private addresses, interrupted writes, corrupted records, absent bonds, and forgetting a keyboard. The filesystem and address resolver are test doubles; actual flash storage and BLE reconnection still need the hardware checks above.
-
-USB class-state tests in [tests/usb_keyboard_state_test.cpp](tests/usb_keyboard_state_test.cpp) verify control-report responses, reserved-byte handling, LED writes, HID idle timing, timer rollover, and key releases.
-
-[Enumeration trace tests](tests/usb_enumeration_trace_test.cpp) verify stage tracking through descriptor requests, Nordic address assignment, host retries, and unconfiguration.
+These checks verify the RP2350 UF2 family, eight-byte control endpoint, boot keyboard on interface 0, expected CDC presence, and that firmware blocks do not overlap the reserved pairing storage.

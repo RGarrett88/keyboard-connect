@@ -3,7 +3,7 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>XIAO Keyboard Adapter</title>
+  <title>Bluetooth Keyboard Adapter</title>
   <style>
     :root { font: 16px/1.5 system-ui, sans-serif; color-scheme: light; color: #17212b; background: #f3f5f7; }
     body { max-width: 760px; margin: 0 auto; padding: 32px 18px; }
@@ -30,8 +30,8 @@
   </style>
 </head>
 <body>
-  <h1>XIAO Keyboard Adapter</h1>
-  <p>Pair a Bluetooth Low Energy keyboard with the XIAO. Your computer receives its keys as a regular USB keyboard.</p>
+  <h1>Bluetooth Keyboard Adapter</h1>
+  <p>Pair a Bluetooth keyboard with your adapter. Pico 2 W supports BLE and Bluetooth Classic; XIAO supports BLE. Your computer receives the keys as a regular USB keyboard.</p>
 
   <section class="card">
     <div class="row">
@@ -41,12 +41,12 @@
         <button id="close" disabled>Close port</button>
       </div>
     </div>
-    <p class="hint">Use Chrome or Edge. Select the XIAO serial port when prompted. Once the keyboard is ready, the adapter remembers it and reconnects after power-up. You can move the adapter to another USB host without opening this page.</p>
+    <p class="hint">Use Chrome or Edge. Select the Pico or XIAO serial port when prompted. Once the keyboard is ready, the adapter remembers it and reconnects after power-up. You can move the adapter to another USB host without opening this page.</p>
   </section>
 
   <section class="card">
     <div class="row">
-      <strong>Nearby BLE devices</strong>
+      <strong>Nearby Bluetooth devices</strong>
       <div class="actions">
         <button id="scan" disabled>Scan</button>
         <button id="connect" class="primary" disabled>Connect selected</button>
@@ -71,7 +71,7 @@
       <button id="reconnect" disabled>Reconnect saved keyboard</button>
       <button id="clear" disabled>Clear saved pairings</button>
     </div>
-    <p class="hint">Disconnect pauses automatic reconnection until the next power-up. Clear saved pairings also forgets the remembered keyboard. Keep your keyboard on the Bluetooth profile paired with this adapter.</p>
+    <p class="hint">Disconnect pauses automatic reconnection until the next power-up. On Pico firmware 1.1 or newer, Clear saved pairings also stops any connection attempt and forgets the remembered keyboard. If a stalled connection forces an adapter restart, reopen the port; reconnection stays paused. Keep your keyboard on the Bluetooth profile paired with this adapter.</p>
     <details><summary>Adapter messages</summary><pre id="log"></pre></details>
   </section>
 
@@ -113,7 +113,7 @@
         const name = document.createElement("span");
         name.textContent = device.name;
         const detail = document.createElement("small");
-        detail.textContent = `${device.address} · ${device.rssi} dBm`;
+        detail.textContent = `${device.transport} · ${device.address} · ${device.rssi} dBm`;
         button.append(name, detail);
         button.onclick = () => {
           selected = index;
@@ -131,7 +131,7 @@
       if (parts[0] === "DEVICE" && parts.length >= 5) {
         const index = Number(parts[1]);
         if (Number.isInteger(index)) {
-          devices.set(index, {address: parts[2], rssi: parts[3], name: parts.slice(4).join(" ")});
+          devices.set(index, {address: parts[2], rssi: parts[3], name: parts[4], transport: parts[5] || "BLE"});
           renderDevices();
         }
       } else if (parts[0] === "STATUS") {
