@@ -24,8 +24,9 @@ endif()
 
 option(KEYBOARD_ADAPTER_KEYBOARD_ONLY "Omit USB serial for simple USB hosts" OFF)
 option(KEYBOARD_ADAPTER_LEGACY_CONTROL "Use eight-byte USB control packets" ON)
-add_executable(pico_keyboard_adapter main.cpp BluetoothKeyboard.cpp UsbKeyboard.cpp
+add_executable(pico_keyboard_adapter main.cpp BluetoothKeyboard.cpp UsbKeyboard.cpp KeyboardMapping.cpp
     ../keyboard_adapter/HidKeyboardParser.cpp)
+include(../../config/Kanata.cmake)
 target_include_directories(pico_keyboard_adapter PRIVATE . ../keyboard_adapter)
 target_compile_definitions(pico_keyboard_adapter PRIVATE
     CYW43_LWIP=0

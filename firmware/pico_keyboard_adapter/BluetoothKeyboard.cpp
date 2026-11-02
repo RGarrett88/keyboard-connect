@@ -2,6 +2,7 @@
 #include "KeyboardReports.h"
 #include "SavedKeyboard.h"
 #include "UsbKeyboard.h"
+#include "KeyboardMapping.h"
 #include "btstack.h"
 #include "ble/gatt-service/hids_client.h"
 #include "ble/le_device_db.h"
@@ -104,7 +105,7 @@ void save_keyboard() {
 void keyboard_ready() {
   if (closing) { close_link(); return; }
   pending = false; ready = true; confirmation = Confirmation::None;
-  usb_release();
+  mapping_release();
   if (intentional_pair) save_keyboard();
   status();
 }
@@ -116,7 +117,7 @@ void disconnected() {
   classic_cancel_requested = false;
   confirmation = Confirmation::None;
   memset(usable, 0, sizeof(usable));
-  usb_release();
+  mapping_release();
   // Leave a window for Classic keyboards to initiate their own reconnection.
   retry_at = now() + (selected.transport == Transport::Classic ? 8000 : 1500);
   usb_message("STATUS\tDisconnected");
@@ -126,7 +127,7 @@ void close_link() {
   if (!closing) close_started_at = now();
   closing = active();
   confirmation = Confirmation::None;
-  ready = false; usb_release();
+  ready = false; mapping_release();
   if (selected.transport == Transport::Classic && hid_cid) hid_host_disconnect(hid_cid);
   if (handle != HCI_CON_HANDLE_INVALID) gap_disconnect(handle);
   else if (selected.transport == Transport::Ble && pending) gap_connect_cancel();
@@ -270,7 +271,7 @@ void hog_event(uint8_t packet_type, uint16_t, uint8_t *packet, uint16_t) {
           for (unsigned key = 2; key < 8; ++key) merged.press(service_reports[s][key]);
         }
         merged.bootReport(report[0], report + 2);
-        usb_report(report);
+        mapping_input(report);
       }
       break;
     }
@@ -339,9 +340,9 @@ void classic_event(uint8_t *packet) {
       if (classic_boot) {
         if (length != 9 || data[0] != 0xa1) return;
         memcpy(report, data + 1, 8); report[1] = 0;
-        usb_report(report);
+        mapping_input(report);
       } else if (usable[0]) {
-        if (decoders[0].decodeHidp(data, length, report)) usb_report(report);
+        if (decoders[0].decodeHidp(data, length, report)) mapping_input(report);
       }
       break;
     }
@@ -418,7 +419,7 @@ void packet_handler(uint8_t packet_type, uint16_t, uint8_t *packet, uint16_t) {
         usb_message("INFO\tBluetooth disconnected (0x%02x)", hci_event_disconnection_complete_get_reason(packet));
         // Classic HID also has its own close event; wait for it before retry.
         if (selected.transport == Transport::Ble) disconnected();
-        else { handle = HCI_CON_HANDLE_INVALID; ready = false; usb_release(); }
+        else { handle = HCI_CON_HANDLE_INVALID; ready = false; mapping_release(); }
       }
       break;
     case HCI_EVENT_PIN_CODE_REQUEST:
@@ -584,7 +585,8 @@ void bluetooth_task() {
 }
 void bluetooth_command(const char *command) {
   if (!strcmp(command, "STATUS")) {
-    usb_message("INFO\tPico 2 W firmware 1.1; BLE and Bluetooth Classic HID"); status(); return;
+    usb_message("INFO\tPico 2 W firmware 1.2; BLE and Bluetooth Classic HID");
+    mapping_status(); status(); return;
   }
   if (!working) { usb_message("ERROR\tBluetooth is still starting"); return; }
   if (!strcmp(command, "DISCONNECT")) {

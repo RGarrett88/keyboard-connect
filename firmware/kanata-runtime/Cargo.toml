@@ -1,0 +1,24 @@
+[package]
+name = "keyboard-connect-runtime"
+version = "0.1.0"
+edition = "2021"
+license = "LGPL-3.0-only"
+
+[lib]
+crate-type = ["staticlib", "rlib"]
+
+[features]
+embedded = ["kanata-keyberon/embedded"]
+
+[dependencies]
+kanata-keyberon = { path = "../../third_party/kanata/keyberon", default-features = false }
+libm = "0.2"
+
+[dev-dependencies]
+kanata-parser = { path = "../../third_party/kanata/parser", features = ["pico"] }
+
+[profile.release]
+panic = "abort"
+opt-level = "s"
+lto = true
+codegen-units = 1

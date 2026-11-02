@@ -66,6 +66,12 @@
   </section>
 
   <section class="card">
+    <strong>Keyboard configuration</strong>
+    <p id="keymap-status" class="hint">Open the adapter port to check the installed keymap.</p>
+    <p class="hint">Kanata keymaps run on the Pico. To change one, edit your .kbd file, rebuild with <code>tools/build-kanata.ps1</code>, and flash the generated UF2. See the <a href="../config/README.md">configuration guide</a> for supported actions and build instructions. Pairing controls below do not change the keymap.</p>
+  </section>
+
+  <section class="card">
     <div class="actions">
       <button id="disconnect" disabled>Disconnect keyboard</button>
       <button id="reconnect" disabled>Reconnect saved keyboard</button>
@@ -139,6 +145,10 @@
         $("status").textContent = message === "Disconnected" && lastError
           ? "Disconnected: " + lastError : message;
         if (/ready|Disconnected|Keyboard ready|Paired/.test(parts[1] || "")) $("pairing").hidden = true;
+      } else if (parts[0] === "KEYMAP") {
+        $("keymap-status").textContent = parts[1] === "kanata"
+          ? `Kanata ${parts[2]} · ${parts[4]} layers · ${parts[5]} mapped keys · mouse ${parts[6] === "1" ? "enabled" : "disabled"} · config ${parts[3]}`
+          : "Passthrough firmware: no Kanata keymap installed.";
       } else if (parts[0] === "ERROR") {
         lastError = parts.slice(1).join(" ");
         $("status").textContent = "Error: " + lastError;
@@ -198,6 +208,7 @@
         buffer = "";
         setReady(true);
         $("status").textContent = "Adapter port open";
+        $("keymap-status").textContent = "Checking installed keymap (older firmware does not report it).";
         readLoop();
         await send("STATUS");
       } catch (error) {

@@ -1,0 +1,12 @@
+[package]
+name = "keyboard-connect-config"
+version = "0.1.0"
+edition = "2021"
+license = "LGPL-3.0-only"
+
+[dependencies]
+kanata-parser = { path = "../../third_party/kanata/parser", features = ["pico"] }
+kanata-keyberon = { path = "../../third_party/kanata/keyberon" }
+
+[profile.release]
+panic = "abort"

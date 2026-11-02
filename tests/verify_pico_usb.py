@@ -4,7 +4,7 @@ from pathlib import Path
 import struct
 
 
-def verify(path: Path, keyboard_only: bool) -> None:
+def verify(path: Path, keyboard_only: bool, mouse: bool = False) -> None:
     uf2 = path.read_bytes()
     assert len(uf2) % 512 == 0, "Truncated UF2"
     chunks = {}
@@ -34,6 +34,9 @@ def verify(path: Path, keyboard_only: bool) -> None:
                     0, 1, 1, 2, 3, 1])
     assert image.count(device) == 1, "Expected device descriptor with eight-byte EP0"
     total, interfaces = (34, 1) if keyboard_only else (100, 3)
+    if mouse:
+        total += 25
+        interfaces += 1
     header = bytes([9, 2, total, 0, interfaces, 1, 0, 0xA0, 50])
     offset = image.find(header)
     assert offset >= 0, "Expected configuration descriptor missing"
@@ -53,10 +56,15 @@ def verify(path: Path, keyboard_only: bool) -> None:
     assert len(actual_interfaces) == interfaces
     assert actual_interfaces[0] == (0, 3, 1, 1), "Interface 0 must be a boot keyboard"
     assert (0x81, 3, 8, 10) in endpoints, "Keyboard interrupt endpoint must be eight bytes"
+    cdc_start = 2 if mouse else 1
+    if mouse:
+        assert actual_interfaces[1] == (1, 3, 0, 0), "Expected separate mouse report interface"
+        assert (0x84, 3, 8, 1) in endpoints, "Expected mouse interrupt endpoint"
     if keyboard_only:
-        assert endpoints == [(0x81, 3, 8, 10)], "Unexpected extra interface or endpoint"
+        expected = [(0x81, 3, 8, 10)] + ([(0x84, 3, 8, 1)] if mouse else [])
+        assert endpoints == expected, "Unexpected extra interface or endpoint"
     else:
-        assert actual_interfaces[1][1] == 2 and actual_interfaces[2][1] == 10, "CDC interfaces missing"
+        assert actual_interfaces[cdc_start][1] == 2 and actual_interfaces[cdc_start + 1][1] == 10, "CDC interfaces missing"
     print(f"PASS: {path.name}: RP2350, EP0=8, boot keyboard on interface 0, {interfaces} interface(s), saved flash preserved")
 
 
@@ -64,5 +72,6 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("image", type=Path)
     parser.add_argument("--keyboard-only", action="store_true")
+    parser.add_argument("--mouse", action="store_true", help="Expect the separate Kanata mouse interface")
     args = parser.parse_args()
-    verify(args.image, args.keyboard_only)
+    verify(args.image, args.keyboard_only, args.mouse)

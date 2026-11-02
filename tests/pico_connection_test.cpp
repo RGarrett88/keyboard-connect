@@ -20,6 +20,9 @@ void usb_message(const char *format, ...) {
 }
 void usb_report(const uint8_t[8]) {}
 void usb_release() {}
+void mapping_input(const uint8_t report[8]) { usb_report(report); }
+void mapping_release() { usb_release(); }
+void mapping_status() {}
 void usb_task() {}
 bool watchdog_caused_reboot() { return rebooted; }
 void watchdog_reboot(uint32_t, uint32_t, uint32_t) { rebooted = true; throw 1; }

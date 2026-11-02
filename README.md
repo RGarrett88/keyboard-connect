@@ -27,6 +27,25 @@ For a TMK converter, first pair and save using the configuration image, then ent
 
 Both Pico builds default to an eight-byte USB control endpoint and eight-byte keyboard input reports without report IDs. The keyboard-only build omits serial entirely, so it cannot use the page. **The Pico port is compiled and software-tested, but pairing, reconnection, and TMK enumeration still require testing on the Pico hardware.** The working XIAO TMK image is for a different processor and must not be flashed to the Pico.
 
+## Kanata keymaps on the Pico
+
+Standalone config support is available in firmware **1.2**. The root
+`kanata.kbd` compiles unchanged, including its five layers, tap-hold keys,
+virtual-modifier Alt-Tab/Ctrl-Tab macros, and mouse layer. Edit the file and run
+`.\tools\build-kanata.ps1`, then flash the new UF2 to apply future changes.
+No Kanata process is needed on the USB host.
+
+The generated images are [configuration + keymap](build/pico2w-1.2-kanata-config.uf2)
+and [keymap without serial](build/pico2w-1.2-kanata-keyboard-only.uf2).
+Mouse actions add a separate USB mouse interface to either image. Existing
+single-interface passthrough images above remain available for simple USB hosts.
+
+This uses Kanata v1.12.0's parser and mapping engine, with an explicit supported
+subset. It does **not** claim 100% support for every Kanata configuration;
+unsupported features fail the build. See the [configuration guide](config/README.md)
+for installation, future edits, compatibility limits and tests. Hardware testing
+is still required for these images.
+
 ## Supported keyboards
 
 - Bluetooth Classic HID keyboards, including Secure Simple Pairing and legacy PIN pairing.
@@ -34,7 +53,7 @@ Both Pico builds default to an eight-byte USB control endpoint and eight-byte ke
 - Standard keys and modifiers, including report IDs, keyboard bitmaps, split reports, releases, and six-key USB rollover.
 - One connected keyboard at a time, with flash bond storage and automatic reconnection after power-up or link loss. BLE private addresses are resolved using stored identity keys.
 
-Media keys, mice, gamepads, proprietary wireless receivers, and keyboard LED feedback are not forwarded. This is a Bluetooth keyboard host, not a general Bluetooth USB dongle. Unusual HID descriptors may need additional support. Nearby devices can appear in the scan even when they are not keyboards. Classic devices that do not return a name can be selected by address.
+Media keys, Bluetooth mice, gamepads, proprietary wireless receivers, and keyboard LED feedback are not forwarded. Kanata-enabled images can generate USB mouse actions from keyboard mappings. This is a Bluetooth keyboard host, not a general Bluetooth USB dongle. Unusual HID descriptors may need additional support. Nearby devices can appear in the scan even when they are not keyboards. Classic devices that do not return a name can be selected by address.
 
 **Disconnect keyboard** cancels an in-progress connection and pauses reconnection until reboot or **Reconnect saved keyboard**. Disconnect before scanning for a replacement keyboard. **Clear saved pairings** stops reconnection and disconnects/cancels first, then removes BLE bonds, Classic link keys, and the remembered keyboard; it works while connecting too. If a keyboard still holds its old bond, remove that pairing on the keyboard or use a fresh Bluetooth profile before pairing again.
 
@@ -83,7 +102,7 @@ The browser talks through USB CDC at 115200 baud. Commands are ASCII lines:
 | `CONFIRM YES` / `CONFIRM NO` | Answer numeric comparison within 30 seconds |
 | `STATUS` | Report firmware capabilities and connection status |
 
-Responses start with `DEVICE`, `STATUS`, `PASSKEY`, `INFO`, or `ERROR` and use tab-separated fields. Pico device records are `DEVICE<TAB>index<TAB>address<TAB>rssi<TAB>name<TAB>transport`, with transport `BLE` or `Classic`. The page also accepts the XIAO's original five-field records, treating them as BLE. Close the browser port before another program tries to open it. If Web Serial is unavailable for a local file, serve the interface from localhost.
+Responses start with `DEVICE`, `STATUS`, `PASSKEY`, `INFO`, `ERROR`, or `KEYMAP` and use tab-separated fields. Pico device records are `DEVICE<TAB>index<TAB>address<TAB>rssi<TAB>name<TAB>transport`, with transport `BLE` or `Classic`. Firmware 1.2 adds `KEYMAP<TAB>kanata<TAB>version<TAB>fingerprint<TAB>layers<TAB>mapped-keys<TAB>mouse-enabled` (or `KEYMAP<TAB>passthrough`) to `STATUS`. The page also accepts the XIAO's original five-field device records, treating them as BLE. Close the browser port before another program tries to open it. If Web Serial is unavailable for a local file, serve the interface from localhost.
 
 ## Verification
 

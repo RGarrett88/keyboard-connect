@@ -1,0 +1,23 @@
+;; Serializer regression: actions not used by the initial user config.
+(defcfg process-unmapped-keys yes concurrent-tap-hold yes)
+(defvar timeout 180)
+(deftemplate simple-alias (name key) (defalias $name $key))
+(t! simple-alias future-key f13)
+(defalias
+  oneshot (one-shot 500 lsft)
+  dance (tap-dance $timeout (a b C-c))
+  eager (tap-dance-eager 200 (a b))
+  thp (tap-hold-press 150 220 a lctl)
+  thr (tap-hold-release 150 220 b lalt)
+  forked (fork a b (lsft))
+  cond (switch (lsft) A-a break () b break)
+  repeated (macro-repeat a 10 C-b)
+)
+(defchords group 200 (one) a (two) b (one two) esc)
+(defsrc a b c d e f g h i j k l m n o)
+(deflayer base
+  @oneshot @dance @eager @thp @thr @forked @cond @repeated
+  (chord group one) (chord group two) @future-key
+  (release-key lsft) (layer-toggle other) XX (multi C-a lsft)
+)
+(deflayer other _ _ _ _ _ _ _ _ _ _ _ _ _ _ _)
