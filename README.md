@@ -16,7 +16,7 @@ Two Pico images are provided in this workspace:
 1. Hold **BOOTSEL** while connecting the Pico to USB with a data cable.
 2. Release BOOTSEL when the **RP2350** drive appears.
 3. Copy the **Pico configuration UF2** to that drive. It restarts automatically.
-4. Open [interface/index.html](interface/index.html) in Chrome or Edge. Click **Open adapter port** and select **Pico 2 W Keyboard Adapter** (the operating system may show a generic USB serial name).
+4. Open [interface/index.html](interface/index.html) in desktop Chrome/Edge or Android Chrome. Click **Open adapter port** and select **Pico 2 W Keyboard Adapter** (desktop systems may show a generic USB serial name). Android uses USB access; select **USB (Android)** manually if the serial chooser finds no devices, then approve Android's USB permission.
 5. Put your keyboard into Bluetooth pairing mode, click **Scan**, choose the **BLE** or **Classic** entry, then click **Connect selected**. Scanning lasts about 22 seconds, including Classic device-name lookup. A dual-mode keyboard may appear twice.
 6. If a code appears, type all six digits on the Bluetooth keyboard, including leading zeroes, and press Enter. Approve numeric comparison in the page if requested.
 7. Wait for **Keyboard ready** and `Keyboard saved; automatic reconnect enabled` in Adapter messages. You can then close the page and move the Pico to another USB host.
@@ -26,6 +26,31 @@ Pair the keyboard with the Pico even if you previously paired it with the XIAO. 
 For a TMK converter, first pair and save using the configuration image, then enter BOOTSEL again and flash the **Pico keyboard-only UF2**. The saved keyboard and both types of pairing keys remain in flash across these two builds. To reconfigure, flash the configuration image again. A full flash erase removes pairings.
 
 Both Pico builds default to an eight-byte USB control endpoint and eight-byte keyboard input reports without report IDs. The keyboard-only build omits serial entirely, so it cannot use the page. **The Pico port is compiled and software-tested, but pairing, reconnection, and TMK enumeration still require testing on the Pico hardware.** The working XIAO TMK image is for a different processor and must not be flashed to the Pico.
+
+### Android configuration page
+
+Use the updated, self-contained `interface/index.html`. Automatic connection
+uses **WebUSB on Android** and Web Serial on desktop; the connection selector
+also lets you choose either method explicitly. Android's serial chooser can be
+present without showing the adapter's wired USB port. Keyboard input uses its
+own USB interface, so typing can work while that chooser is empty.
+
+The page needs a secure browser context: use HTTPS, or localhost **on the phone**.
+A plain `http://<computer-ip>/...` address over Wi-Fi is not a secure context.
+If opening a downloaded HTML file through Android's file viewer does not give
+Chrome access to USB, open an HTTPS-hosted copy instead. The page explains this
+before requesting access when the context is insecure.
+
+Keep a **configuration** image installed, such as `pico2w-1.2-kanata-config.uf2`.
+An image named `keyboard-only` has no configuration interface even though it
+can type normally. The Android connection change needs no new firmware if a
+configuration image is already installed. WebUSB claims only the CDC serial
+interfaces; it does not claim the keyboard/mouse interfaces or reset the device.
+Close other USB/serial apps if Android reports that the interface is in use.
+
+Browser transport regression tests, including a mocked Android device and
+desktop serial port, can be run with `node tests/adapter_transport_test.cjs`.
+They do not replace a check on the actual phone and adapter.
 
 ## Kanata keymaps on the Pico
 

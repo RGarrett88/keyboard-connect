@@ -12,7 +12,8 @@
     .card { background: white; border: 1px solid #dce2e7; border-radius: 14px; padding: 22px; margin: 16px 0; box-shadow: 0 3px 15px #17212b0b; }
     .row { display: flex; align-items: center; justify-content: space-between; gap: 14px; flex-wrap: wrap; }
     .actions { display: flex; gap: 8px; flex-wrap: wrap; }
-    button { border: 1px solid #afbec9; background: white; color: #17212b; border-radius: 8px; padding: 9px 14px; font: inherit; cursor: pointer; }
+    button, select { border: 1px solid #afbec9; background: white; color: #17212b; border-radius: 8px; padding: 9px 14px; font: inherit; }
+    button { cursor: pointer; }
     button:hover:enabled { background: #eef4f8; }
     button.primary { background: #1267ad; border-color: #1267ad; color: white; }
     button.primary:hover:enabled { background: #0c5591; }
@@ -37,11 +38,16 @@
     <div class="row">
       <div><strong>Adapter</strong><br><span id="status">Not connected to this page</span></div>
       <div class="actions">
+        <select id="transport" aria-label="Adapter connection">
+          <option value="auto">Automatic connection</option>
+          <option value="usb">USB (Android)</option>
+          <option value="serial">Serial (desktop)</option>
+        </select>
         <button id="open" class="primary">Open adapter port</button>
         <button id="close" disabled>Close port</button>
       </div>
     </div>
-    <p class="hint">Use Chrome or Edge. Select the Pico or XIAO serial port when prompted. Once the keyboard is ready, the adapter remembers it and reconnects after power-up. You can move the adapter to another USB host without opening this page.</p>
+    <p class="hint">On Android Chrome, choose <strong>USB (Android)</strong> if the serial chooser finds no devices. Select the Pico or XIAO and approve Android's USB permission. Use the <strong>configuration UF2</strong>: keyboard-only firmware can type but cannot connect to this page. Once paired, the adapter reconnects without the page.</p>
   </section>
 
   <section class="card">
@@ -81,9 +87,171 @@
     <details><summary>Adapter messages</summary><pre id="log"></pre></details>
   </section>
 
+  <script id="adapter-transport">
+    // A small CDC-ACM transport for the existing adapter firmware. Only the
+    // serial control/data interfaces are claimed; HID interfaces stay with the OS.
+    globalThis.AdapterTransport = (() => {
+      function choose(navigator, mode = "auto") {
+        const serial = typeof navigator.serial?.requestPort === "function";
+        const usb = typeof navigator.usb?.requestDevice === "function";
+        const android = /Android/i.test(navigator.userAgentData?.platform || navigator.userAgent || "");
+        if (mode === "usb" || (mode === "auto" && usb && (android || !serial))) {
+          if (!usb) throw new Error("USB access is unavailable. Use Android Chrome from HTTPS or localhost.");
+          return "usb";
+        }
+        if (mode === "serial" || (mode === "auto" && serial)) {
+          if (!serial) throw new Error("Serial access is unavailable. Choose USB (Android), or use desktop Chrome/Edge.");
+          return "serial";
+        }
+        throw new Error("This browser cannot open the adapter. Use Chrome on Android or Chrome/Edge on desktop, with HTTPS or localhost.");
+      }
+
+      function findCdc(configuration) {
+        for (const control of configuration.interfaces) {
+          for (const controlAlt of control.alternates) {
+            if (controlAlt.interfaceClass !== 2 || controlAlt.interfaceSubclass !== 2) continue;
+            // Both Pico builds and the XIAO use the standard adjacent CDC pair.
+            const data = configuration.interfaces.find(i => i.interfaceNumber === control.interfaceNumber + 1);
+            for (const dataAlt of data?.alternates || []) {
+              if (dataAlt.interfaceClass !== 10) continue;
+              const input = dataAlt.endpoints.find(e => e.type === "bulk" && e.direction === "in");
+              const output = dataAlt.endpoints.find(e => e.type === "bulk" && e.direction === "out");
+              if (input && output) return {control, controlAlt, data, dataAlt, input, output};
+            }
+          }
+        }
+        return null;
+      }
+
+      async function openUsb(device) {
+        let cdc, closed = false, closePromise, writes = Promise.resolve();
+        async function control(request, value, data) {
+          const result = await device.controlTransferOut({requestType: "class", recipient: "interface",
+            request, value, index: cdc.control.interfaceNumber}, data);
+          if (result.status !== "ok") throw new Error(`USB serial setup failed (${result.status}).`);
+        }
+        try {
+          await device.open();
+          if (!device.configuration) {
+            const config = device.configurations.find(c => findCdc(c));
+            if (config) await device.selectConfiguration(config.configurationValue);
+          }
+          cdc = device.configuration && findCdc(device.configuration);
+          if (!cdc) throw new Error("This firmware has no configuration port. Flash the configuration (-config.uf2) image; keyboard-only images cannot use the page.");
+          for (const [iface, alternate] of [[cdc.control, cdc.controlAlt], [cdc.data, cdc.dataAlt]]) {
+            await device.claimInterface(iface.interfaceNumber);
+            if (iface.alternate?.alternateSetting !== alternate.alternateSetting) {
+              await device.selectAlternateInterface(iface.interfaceNumber, alternate.alternateSetting);
+            }
+          }
+          const coding = new Uint8Array(7);
+          new DataView(coding.buffer).setUint32(0, 115200, true);
+          coding[6] = 8; // 115200, one stop bit, no parity, eight data bits
+          await control(0x20, 0, coding);
+          await control(0x22, 1); // DTR makes tud_cdc_connected() true.
+        } catch (error) {
+          if (device.opened) { try { await device.close(); } catch (_) {} }
+          throw error;
+        }
+        return {
+          kind: "usb",
+          async read() {
+            if (closed) return {done: true};
+            try {
+              const result = await device.transferIn(cdc.input.endpointNumber, cdc.input.packetSize);
+              if (closed) return {done: true};
+              if (result.status !== "ok" || !result.data) throw new Error(`USB read failed (${result.status}).`);
+              return {done: false, value: new Uint8Array(result.data.buffer, result.data.byteOffset, result.data.byteLength)};
+            } catch (error) {
+              if (closed) return {done: true};
+              throw error;
+            }
+          },
+          write(bytes) {
+            const pending = writes.then(async () => {
+              if (closed) throw new Error("Adapter port is closed.");
+              let offset = 0;
+              while (offset < bytes.byteLength) {
+                const chunk = bytes.subarray(offset, offset + cdc.output.packetSize);
+                const result = await device.transferOut(cdc.output.endpointNumber, chunk);
+                if (result.status !== "ok" || !(result.bytesWritten > 0) || result.bytesWritten > chunk.byteLength) {
+                  throw new Error(`USB write failed (${result.status}).`);
+                }
+                offset += result.bytesWritten;
+              }
+            });
+            writes = pending.catch(() => {});
+            return pending;
+          },
+          close() {
+            if (closePromise) return closePromise;
+            closed = true;
+            closePromise = (async () => {
+              await writes;
+              if (!device.opened) return;
+              try { await control(0x22, 0); } catch (_) {}
+              // close() aborts a pending bulk read and releases only our CDC claims.
+              // Never reset the device: its keyboard must continue working.
+              await device.close();
+            })();
+            return closePromise;
+          }
+        };
+      }
+
+      async function openSerial(raw) {
+        let reader, writer, closed = false, closePromise, writes = Promise.resolve();
+        try {
+          await raw.open({baudRate: 115200});
+          reader = raw.readable.getReader();
+          writer = raw.writable.getWriter();
+        } catch (error) {
+          try { reader?.releaseLock(); } catch (_) {}
+          try { writer?.releaseLock(); } catch (_) {}
+          try { await raw.close(); } catch (_) {}
+          throw error;
+        }
+        return {
+          kind: "serial",
+          read: () => closed ? Promise.resolve({done: true}) : reader.read(),
+          write(bytes) {
+            const pending = writes.then(() => {
+              if (closed) throw new Error("Adapter port is closed.");
+              return writer.write(bytes);
+            });
+            writes = pending.catch(() => {});
+            return pending;
+          },
+          close() {
+            if (closePromise) return closePromise;
+            closed = true;
+            closePromise = (async () => {
+              await writes;
+              try { await reader.cancel(); } catch (_) {}
+              try { reader.releaseLock(); } catch (_) {}
+              try { writer.releaseLock(); } catch (_) {}
+              await raw.close();
+            })();
+            return closePromise;
+          }
+        };
+      }
+
+      async function open(navigator, mode) {
+        // Request the chooser directly from the user's click, before other awaits.
+        if (choose(navigator, mode) === "usb") {
+          const device = await navigator.usb.requestDevice({filters: [{classCode: 2, subclassCode: 2}]});
+          return openUsb(device);
+        }
+        return openSerial(await navigator.serial.requestPort());
+      }
+      return {choose, open, openUsb, openSerial};
+    })();
+  </script>
+
   <script>
     const $ = id => document.getElementById(id);
-    let port, reader, writer, selected = null, buffer = "", lastError = "";
+    let session = null, opening = false, closing = false, selected = null, lastError = "";
     const devices = new Map();
 
     function log(line) {
@@ -99,8 +267,9 @@
       $("reconnect").disabled = !ready;
       $("clear").disabled = !ready;
       $("connect").disabled = !ready || selected === null;
-      $("open").disabled = ready;
-      $("close").disabled = !ready;
+      $("open").disabled = ready || opening || closing;
+      $("close").disabled = !ready || closing;
+      $("transport").disabled = ready || opening || closing;
     }
 
     function renderDevices() {
@@ -123,7 +292,7 @@
         button.append(name, detail);
         button.onclick = () => {
           selected = index;
-          $("connect").disabled = !writer;
+          $("connect").disabled = !session || Boolean(session.ending);
           renderDevices();
         };
         list.append(button);
@@ -164,12 +333,33 @@
       }
     }
 
-    async function readLoop() {
+    function endSession(active, reason = "Adapter port closed") {
+      if (active.ending) return active.ending;
+      closing = true;
+      setReady(false);
+      active.ending = (async () => {
+        try { await active.port.close(); }
+        catch (error) { log("Closing port: " + error.message); }
+        finally {
+          if (session === active) {
+            session = null;
+            closing = false;
+            setReady(false);
+            $("pairing").hidden = true;
+            $("status").textContent = reason;
+          }
+        }
+      })();
+      return active.ending;
+    }
+
+    async function readLoop(active) {
       const decoder = new TextDecoder();
+      let buffer = "", reason = "Adapter port closed";
       try {
         while (true) {
-          const {value, done} = await reader.read();
-          if (done) break;
+          const {value, done} = await active.port.read();
+          if (done || session !== active || active.ending) break;
           buffer += decoder.decode(value, {stream: true});
           let newline;
           while ((newline = buffer.indexOf("\n")) >= 0) {
@@ -178,42 +368,51 @@
           }
         }
       } catch (error) {
-        log("Serial read ended: " + error.message);
+        if (!active.ending) {
+          reason = "Adapter connection ended: " + error.message;
+          log(reason);
+        }
       } finally {
-        setReady(false);
-        $("status").textContent = "Adapter port closed";
-        try { reader.releaseLock(); } catch (_) {}
-        try { writer.releaseLock(); } catch (_) {}
-        try { await port.close(); } catch (_) {}
-        port = reader = writer = null;
+        await endSession(active, reason);
       }
     }
 
     async function send(command) {
-      if (!writer) return;
-      try { await writer.write(new TextEncoder().encode(command + "\n")); }
-      catch (error) { log("Serial write failed: " + error.message); }
+      const active = session;
+      if (!active || active.ending) return;
+      try { await active.port.write(new TextEncoder().encode(command + "\n")); }
+      catch (error) {
+        log("Adapter write failed: " + error.message);
+        await endSession(active, "Adapter connection ended: " + error.message);
+      }
     }
 
     $("open").onclick = async () => {
-      if (!("serial" in navigator)) {
-        $("status").textContent = "Web Serial requires a recent Chrome or Edge browser.";
+      if (session || opening || closing) return;
+      if (!window.isSecureContext) {
+        $("status").textContent = "USB configuration needs HTTPS or localhost. A plain HTTP address on your Wi-Fi network will not work.";
         return;
       }
+      opening = true;
+      setReady(false);
       try {
-        port = await navigator.serial.requestPort();
-        await port.open({baudRate: 115200});
-        reader = port.readable.getReader();
-        writer = port.writable.getWriter();
-        buffer = "";
+        const port = await AdapterTransport.open(navigator, $("transport").value);
+        session = {port, ending: null};
+        opening = false;
         setReady(true);
-        $("status").textContent = "Adapter port open";
+        $("status").textContent = `Adapter port open (${port.kind === "usb" ? "USB" : "serial"})`;
         $("keymap-status").textContent = "Checking installed keymap (older firmware does not report it).";
-        readLoop();
+        lastError = "";
+        readLoop(session);
         await send("STATUS");
       } catch (error) {
-        $("status").textContent = "Could not open port: " + error.message;
+        $("status").textContent = error.name === "NotFoundError"
+          ? "No adapter selected. If no devices appeared, choose USB (Android) and check that configuration firmware is installed."
+          : "Could not open adapter: " + error.message;
         log(error.message);
+      } finally {
+        opening = false;
+        setReady(Boolean(session) && !closing);
       }
     };
     $("scan").onclick = async () => {
@@ -228,7 +427,7 @@
       if (selected !== null) send("CONNECT " + selected);
     };
     $("close").onclick = async () => {
-      if (reader) await reader.cancel();
+      if (session) await endSession(session);
     };
     $("disconnect").onclick = () => send("DISCONNECT");
     $("reconnect").onclick = () => { lastError = ""; send("RECONNECT"); };
